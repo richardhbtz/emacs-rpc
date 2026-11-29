@@ -263,7 +263,7 @@ nil when presence is not active.")
 
 (defvar presence--stdpipe-path (expand-file-name
                               "stdpipe.ps1"
-                              (file-name-directory (file-truename buffer-file-name)))
+                              (file-name-directory (file-truename (or load-file-name buffer-file-name))))
   "Path to the 'stdpipe' script.
 On Windows, this script is used as a proxy for the Discord named pipe.
 Unused on other platforms.")
@@ -380,6 +380,12 @@ Argument EVNT The event which triggered the sentinel to run."
   "Track incoming data from Discord connection.
 Argument PROCESS The process this filter is attached to.
 Argument EVNT The available output from the process."
+  ;; Discord rejects bad payloads with an ERROR reply; surface it instead of failing silently.
+  (when (string-match "\"evt\":\"ERROR\"" evnt)
+    (message "presence: Discord error: %s"
+             (if (string-match "\"message\":\"\\(\\(?:[^\"\\\\]\\|\\\\.\\)*\\)\"" evnt)
+                 (match-string 1 evnt)
+               evnt)))
   (presence--start-updates))
 
 (defun presence--connect ()
@@ -581,9 +587,11 @@ If no text is available, use the value of `mode-name'."
 
 (defun presence--set-presence ()
   "Set presence."
-  (let* ((activity
-          `(("assets" . (,@(presence--mode-icon-and-text)))
-            ,@(presence--details-and-state)))
+  (let* ((drop-empty (lambda (alist) (cl-remove-if (lambda (cell) (equal (cdr cell) "")) alist)))
+         ;; Discord rejects the whole activity if any text field is "", so omit empty fields.
+         (activity
+          `(("assets" . ,(funcall drop-empty (presence--mode-icon-and-text)))
+            ,@(funcall drop-empty (presence--details-and-state))))
          (nonce (format-time-string "%s%N"))
          (presence
           `(("cmd" . "SET_ACTIVITY")
